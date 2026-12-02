@@ -31,3 +31,48 @@ export async function saveRecording(recording: Recording): Promise<void> {
 
   await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(recordings));
 }
+
+export async function renameRecording(
+  recordingId: string,
+  newName: string,
+): Promise<Recording[]> {
+  const recordings = await getRecordings();
+
+  const updatedRecordings = recordings.map((recording) =>
+    recording.id === recordingId
+      ? { ...recording, name: newName.trim() }
+      : recording,
+  );
+
+  await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(updatedRecordings));
+
+  return updatedRecordings;
+}
+
+export async function deleteRecording(
+  recordingId: string,
+): Promise<Recording[]> {
+  const recordings = await getRecordings();
+
+  const recordingToDelete = recordings.find(
+    (recording) => recording.id === recordingId,
+  );
+
+  if (!recordingToDelete) {
+    throw new Error("Recording could not be found.");
+  }
+
+  const audioFile = new File(recordingToDelete.uri);
+
+  if (audioFile.exists) {
+    audioFile.delete();
+  }
+
+  const updatedRecordings = recordings.filter(
+    (recording) => recording.id !== recordingId,
+  );
+
+  await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(updatedRecordings));
+
+  return updatedRecordings;
+}
