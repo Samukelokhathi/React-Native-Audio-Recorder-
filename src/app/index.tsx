@@ -1,12 +1,14 @@
 import {
+  AudioModule,
   RecordingPresets,
-  requestRecordingPermissionsAsync,
   setAudioModeAsync,
   useAudioRecorder,
   useAudioRecorderState,
 } from "expo-audio";
-import { useState } from "react";
+import { File } from "expo-file-system";
+import { useEffect, useState } from "react";
 import {
+  ActivityIndicator,
   Alert,
   Pressable,
   ScrollView,
@@ -14,10 +16,13 @@ import {
   Text,
   View,
 } from "react-native";
+import { getRecordings, saveRecording } from "../services/recordingService";
+import { Recording } from "../types/recording";
 
 export default function Index() {
   const [isProcessing, setIsProcessing] = useState(false);
-  const [savedFileUri, setSavedFileUri] = useState<string | null>(null);
+  const [recordings, setRecordings] = useState<Recording[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
 
   const audioRecorder = useAudioRecorder({
     ...RecordingPresets.HIGH_QUALITY,
@@ -25,6 +30,22 @@ export default function Index() {
   });
 
   const recorderState = useAudioRecorderState(audioRecorder, 250);
+
+  useEffect(() => {
+    loadRecordings();
+  }, []);
+
+  const loadRecordings = async () => {
+    try {
+      const savedRecordings = await getRecordings();
+      setRecordings(savedRecordings);
+    } catch (error) {
+      console.error("Load recordings error:", error);
+      Alert.alert("Error", "Could not load your recordings.");
+    } finally {
+      setIsLoading(false);
+    }
+  };
 
   const formatTime = (milliseconds: number) => {
     const totalSeconds = Math.floor(milliseconds / 1000);
@@ -37,14 +58,13 @@ export default function Index() {
   const startRecording = async () => {
     try {
       setIsProcessing(true);
-      setSavedFileUri(null);
 
-      const permission = await requestRecordingPermissionsAsync();
+      const permission = await AudioModule.requestRecordingPermissionsAsync();
 
       if (!permission.granted) {
         Alert.alert(
           "Microphone permission required",
-          "Please allow microphone access to record audio.",
+          "Please allow Voice Journal to access your microphone in your phone settings.",
         );
         return;
       }
@@ -56,12 +76,15 @@ export default function Index() {
 
       await audioRecorder.prepareToRecordAsync();
       audioRecorder.record();
+
+      console.log("Recorder status:", audioRecorder.getStatus());
     } catch (error) {
-      Alert.alert(
-        "Recording error",
-        "Unable to start recording. Please try again.",
-      );
       console.error("Start recording error:", error);
+
+      Alert.alert(
+        "Recording failed",
+        error instanceof Error ? error.message : "Could not start recording.",
+      );
     } finally {
       setIsProcessing(false);
     }
@@ -71,6 +94,8 @@ export default function Index() {
     try {
       setIsProcessing(true);
 
+      const durationMillis = recorderState.durationMillis;
+
       await audioRecorder.stop();
 
       const fileUri = audioRecorder.uri;
@@ -79,24 +104,49 @@ export default function Index() {
         throw new Error("The recording file could not be found.");
       }
 
-      setSavedFileUri(fileUri);
+      const audioFile = new File(fileUri);
+
+      if (!audioFile.exists) {
+        throw new Error("The audio file was not saved correctly.");
+      }
+      const newRecording: Recording = {
+        id: Date.now().toString(),
+        name: `Recording ${new Date().toLocaleString()}`,
+        uri: fileUri,
+        durationMillis,
+        createdAt: new Date().toISOString(),
+      };
+
+      await saveRecording(newRecording);
+
+      await setAudioModeAsync({
+        allowsRecording: false,
+        playsInSilentMode: true,
+      });
+
+      setRecordings((currentRecordings) => [
+        newRecording,
+        ...currentRecordings,
+      ]);
+
+      Alert.alert("Recording saved", "Your recording has been saved.");
+    } catch (error) {
+      console.error("Stop recording error:", error);
 
       Alert.alert(
-        "Recording saved",
-        "Your audio file has been saved on your device.",
+        "Saving failed",
+        error instanceof Error ? error.message : "Could not save recording.",
       );
-    } catch (error) {
-      Alert.alert(
-        "Saving error",
-        "Your recording could not be saved. Please try again.",
-      );
-      console.error("Stop recording error:", error);
     } finally {
       setIsProcessing(false);
     }
   };
 
   const handleRecording = () => {
+    if (isProcessing) {
+      return;
+    }
+
     if (recorderState.isRecording) {
       stopRecording();
     } else {
@@ -105,40 +155,32 @@ export default function Index() {
   };
 
   return (
-    <ScrollView style={styles.container}>
-      <View style={styles.header}>
-        <View>
-          <Text style={styles.logo}>VOICE JOURNAL</Text>
-          <Text style={styles.subtitle}>Your personal voice space</Text>
-        </View>
+    <ScrollView contentContainerStyle={styles.container}>
+      <Text style={styles.logo}>VOICE JOURNAL</Text>
 
-        <View style={styles.profile}>
-          <Text style={styles.profileText}>V</Text>
-        </View>
-      </View>
-
-      <View style={styles.welcome}>
-        <Text style={styles.welcomeTitle}>Capture your thoughts.</Text>
-        <Text style={styles.welcomeDescription}>
-          Record your ideas, memories and important moments.
+      <View style={styles.headingContainer}>
+        <Text style={styles.heading}>Your voice,</Text>
+        <Text style={styles.headingAccent}>your memories.</Text>
+        <Text style={styles.subtitle}>
+          Capture your thoughts whenever inspiration comes.
         </Text>
       </View>
 
-      <View style={styles.recordCard}>
-        <View style={styles.recordIcon}>
-          <Text style={styles.microphone}>🎙</Text>
+      <View style={styles.recorderCard}>
+        <View style={styles.microphoneCircle}>
+          <Text style={styles.microphone}>🎙️</Text>
         </View>
 
-        <Text style={styles.recordTitle}>
+        <Text style={styles.recorderTitle}>
           {recorderState.isRecording
             ? "Recording in progress"
             : "Ready to record?"}
         </Text>
 
-        <Text style={styles.recordDescription}>
+        <Text style={styles.recorderSubtitle}>
           {recorderState.isRecording
-            ? "Your voice is being captured. Tap below when finished."
-            : "Your next great idea starts with a single recording."}
+            ? "Speak clearly. Your voice is being captured."
+            : "Tap the button below to start a new recording."}
         </Text>
 
         {recorderState.isRecording && (
@@ -159,125 +201,125 @@ export default function Index() {
           onPress={handleRecording}
           disabled={isProcessing}
         >
-          <Text style={styles.recordButtonText}>
-            {isProcessing
-              ? "Please wait..."
-              : recorderState.isRecording
-                ? "Stop Recording"
-                : "Start Recording"}
-          </Text>
+          {isProcessing ? (
+            <ActivityIndicator color="#FFFFFF" />
+          ) : (
+            <Text style={styles.recordButtonText}>
+              {recorderState.isRecording ? "Stop Recording" : "Start Recording"}
+            </Text>
+          )}
         </Pressable>
       </View>
 
-      <View style={styles.sectionHeader}>
-        <Text style={styles.sectionTitle}>My Recordings</Text>
-        <Text style={styles.recordingCount}>0 recordings</Text>
-      </View>
-
-      <View style={styles.emptyState}>
-        <Text style={styles.emptyIcon}>♫</Text>
-        <Text style={styles.emptyTitle}>No recordings yet</Text>
-        <Text style={styles.emptyDescription}>
-          Your saved voice recordings will appear here.
-        </Text>
-      </View>
-
-      {savedFileUri && (
-        <View style={styles.savedFile}>
-          <Text style={styles.savedFileTitle}>Latest saved audio file</Text>
-          <Text style={styles.savedFileUri}>{savedFileUri}</Text>
+      <View style={styles.libraryContainer}>
+        <View style={styles.libraryHeading}>
+          <Text style={styles.sectionTitle}>My Recordings</Text>
+          <Text style={styles.recordingCount}>{recordings.length}</Text>
         </View>
-      )}
+
+        {isLoading ? (
+          <ActivityIndicator color="#A78BFA" />
+        ) : recordings.length > 0 ? (
+          recordings.map((recording) => (
+            <View key={recording.id} style={styles.savedCard}>
+              <View style={styles.savedIcon}>
+                <Text style={styles.savedIconText}>♫</Text>
+              </View>
+
+              <View style={styles.savedDetails}>
+                <Text style={styles.savedTitle}>{recording.name}</Text>
+                <Text style={styles.savedSubtitle}>
+                  {formatTime(recording.durationMillis)} ·{" "}
+                  {new Date(recording.createdAt).toLocaleDateString()}
+                </Text>
+              </View>
+            </View>
+          ))
+        ) : (
+          <View style={styles.emptyCard}>
+            <Text style={styles.emptyIcon}>♫</Text>
+            <Text style={styles.emptyTitle}>No recordings yet</Text>
+            <Text style={styles.emptySubtitle}>
+              Your saved recordings will appear here.
+            </Text>
+          </View>
+        )}
+      </View>
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
-    flex: 1,
+    flexGrow: 1,
     backgroundColor: "#11111B",
-    paddingHorizontal: 22,
-  },
-  header: {
-    marginTop: 65,
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
+    padding: 24,
+    paddingTop: 65,
   },
   logo: {
     color: "#A78BFA",
     fontSize: 14,
     fontWeight: "800",
-    letterSpacing: 2,
+    letterSpacing: 3,
   },
-  subtitle: {
-    color: "#9292A8",
-    fontSize: 12,
-    marginTop: 6,
+  headingContainer: {
+    marginTop: 45,
+    marginBottom: 30,
   },
-  profile: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: "#29243E",
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  profileText: {
-    color: "#C4B5FD",
-    fontSize: 17,
-    fontWeight: "700",
-  },
-  welcome: {
-    marginTop: 42,
-    marginBottom: 28,
-  },
-  welcomeTitle: {
+  heading: {
     color: "#FFFFFF",
-    fontSize: 29,
+    fontSize: 34,
     fontWeight: "800",
   },
-  welcomeDescription: {
-    color: "#9292A8",
-    fontSize: 14,
-    lineHeight: 22,
-    marginTop: 10,
+  headingAccent: {
+    color: "#A78BFA",
+    fontSize: 34,
+    fontWeight: "800",
   },
-  recordCard: {
-    backgroundColor: "#201B32",
+  subtitle: {
+    color: "#9999AD",
+    fontSize: 15,
+    lineHeight: 23,
+    marginTop: 12,
+  },
+  recorderCard: {
+    backgroundColor: "#1D1D2C",
     borderRadius: 24,
-    padding: 24,
+    padding: 25,
     alignItems: "center",
+    borderWidth: 1,
+    borderColor: "#343448",
   },
-  recordIcon: {
-    width: 72,
-    height: 72,
-    borderRadius: 36,
-    backgroundColor: "#332653",
-    justifyContent: "center",
+  microphoneCircle: {
+    width: 105,
+    height: 105,
+    borderRadius: 55,
+    backgroundColor: "#30264D",
     alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 22,
   },
   microphone: {
-    fontSize: 32,
+    fontSize: 43,
   },
-  recordTitle: {
+  recorderTitle: {
     color: "#FFFFFF",
     fontSize: 20,
     fontWeight: "700",
-    marginTop: 18,
+    textAlign: "center",
   },
-  recordDescription: {
-    color: "#A5A0B5",
+  recorderSubtitle: {
+    color: "#9999AD",
     fontSize: 13,
     textAlign: "center",
     lineHeight: 20,
-    marginTop: 8,
+    marginTop: 9,
   },
   timerContainer: {
     flexDirection: "row",
     alignItems: "center",
-    marginTop: 20,
-    gap: 10,
+    marginTop: 24,
+    gap: 9,
   },
   recordingDot: {
     width: 10,
@@ -287,84 +329,106 @@ const styles = StyleSheet.create({
   },
   timer: {
     color: "#FFFFFF",
-    fontSize: 24,
+    fontSize: 27,
     fontWeight: "700",
     fontVariant: ["tabular-nums"],
   },
   recordButton: {
     backgroundColor: "#8B5CF6",
-    paddingVertical: 16,
-    paddingHorizontal: 32,
-    borderRadius: 14,
-    marginTop: 24,
     width: "100%",
+    paddingVertical: 17,
+    borderRadius: 14,
     alignItems: "center",
+    marginTop: 28,
   },
   stopButton: {
-    backgroundColor: "#EF4444",
+    backgroundColor: "#DC4545",
   },
   disabledButton: {
     opacity: 0.6,
   },
   recordButtonText: {
     color: "#FFFFFF",
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: "700",
   },
-  sectionHeader: {
+  libraryContainer: {
+    marginTop: 38,
+  },
+  libraryHeading: {
     flexDirection: "row",
-    justifyContent: "space-between",
     alignItems: "center",
-    marginTop: 35,
+    justifyContent: "space-between",
+    marginBottom: 17,
   },
   sectionTitle: {
     color: "#FFFFFF",
-    fontSize: 19,
+    fontSize: 20,
     fontWeight: "700",
   },
   recordingCount: {
-    color: "#9292A8",
-    fontSize: 12,
+    color: "#A78BFA",
+    fontSize: 14,
+    fontWeight: "700",
   },
-  emptyState: {
-    backgroundColor: "#1A1927",
-    borderRadius: 20,
-    padding: 30,
+  emptyCard: {
+    backgroundColor: "#1D1D2C",
+    borderRadius: 18,
+    padding: 25,
     alignItems: "center",
-    marginTop: 18,
-    marginBottom: 30,
+    borderWidth: 1,
+    borderColor: "#343448",
   },
   emptyIcon: {
     color: "#A78BFA",
-    fontSize: 38,
+    fontSize: 35,
+    marginBottom: 10,
   },
   emptyTitle: {
     color: "#FFFFFF",
     fontSize: 16,
     fontWeight: "700",
-    marginTop: 15,
   },
-  emptyDescription: {
-    color: "#9292A8",
+  emptySubtitle: {
+    color: "#9999AD",
     fontSize: 13,
+    marginTop: 7,
     textAlign: "center",
-    lineHeight: 20,
-    marginTop: 8,
   },
-  savedFile: {
-    backgroundColor: "#201B32",
+  savedCard: {
+    backgroundColor: "#1D1D2C",
+    borderRadius: 16,
     padding: 16,
+    borderWidth: 1,
+    borderColor: "#343448",
+    flexDirection: "row",
+    alignItems: "center",
+    marginBottom: 12,
+  },
+  savedIcon: {
+    width: 43,
+    height: 43,
     borderRadius: 14,
-    marginBottom: 30,
+    backgroundColor: "#30264D",
+    alignItems: "center",
+    justifyContent: "center",
   },
-  savedFileTitle: {
+  savedIconText: {
     color: "#A78BFA",
-    fontSize: 13,
-    fontWeight: "700",
-    marginBottom: 8,
+    fontSize: 24,
   },
-  savedFileUri: {
-    color: "#D1D5DB",
-    fontSize: 11,
+  savedDetails: {
+    flex: 1,
+    marginLeft: 13,
+  },
+  savedTitle: {
+    color: "#FFFFFF",
+    fontSize: 14,
+    fontWeight: "700",
+  },
+  savedSubtitle: {
+    color: "#9999AD",
+    fontSize: 12,
+    marginTop: 5,
   },
 });
