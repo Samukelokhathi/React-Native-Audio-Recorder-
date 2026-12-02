@@ -1,3 +1,4 @@
+
 import {
   AudioModule,
   RecordingPresets,
@@ -5,7 +6,6 @@ import {
   useAudioRecorder,
   useAudioRecorderState,
 } from "expo-audio";
-import { File } from "expo-file-system";
 import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
@@ -14,15 +14,20 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from "react-native";
-import { getRecordings, saveRecording } from "../services/recordingService";
+import {
+  getRecordings,
+  saveRecording,
+} from "../services/recordingService";
 import { Recording } from "../types/recording";
 
 export default function Index() {
   const [isProcessing, setIsProcessing] = useState(false);
   const [recordings, setRecordings] = useState<Recording[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [searchQuery, setSearchQuery] = useState("");
 
   const audioRecorder = useAudioRecorder({
     ...RecordingPresets.HIGH_QUALITY,
@@ -55,16 +60,21 @@ export default function Index() {
     return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
   };
 
+  const filteredRecordings = recordings.filter((recording) =>
+    recording.name.toLowerCase().includes(searchQuery.toLowerCase().trim())
+  );
+
   const startRecording = async () => {
     try {
       setIsProcessing(true);
 
-      const permission = await AudioModule.requestRecordingPermissionsAsync();
+      const permission =
+        await AudioModule.requestRecordingPermissionsAsync();
 
       if (!permission.granted) {
         Alert.alert(
           "Microphone permission required",
-          "Please allow Voice Journal to access your microphone in your phone settings.",
+          "Please allow Voice Journal to access your microphone in your phone settings."
         );
         return;
       }
@@ -76,14 +86,14 @@ export default function Index() {
 
       await audioRecorder.prepareToRecordAsync();
       audioRecorder.record();
-
-      console.log("Recorder status:", audioRecorder.getStatus());
     } catch (error) {
       console.error("Start recording error:", error);
 
       Alert.alert(
         "Recording failed",
-        error instanceof Error ? error.message : "Could not start recording.",
+        error instanceof Error
+          ? error.message
+          : "Could not start recording."
       );
     } finally {
       setIsProcessing(false);
@@ -104,11 +114,6 @@ export default function Index() {
         throw new Error("The recording file could not be found.");
       }
 
-      const audioFile = new File(fileUri);
-
-      if (!audioFile.exists) {
-        throw new Error("The audio file was not saved correctly.");
-      }
       const newRecording: Recording = {
         id: Date.now().toString(),
         name: `Recording ${new Date().toLocaleString()}`,
@@ -135,7 +140,9 @@ export default function Index() {
 
       Alert.alert(
         "Saving failed",
-        error instanceof Error ? error.message : "Could not save recording.",
+        error instanceof Error
+          ? error.message
+          : "Could not save recording."
       );
     } finally {
       setIsProcessing(false);
@@ -155,7 +162,10 @@ export default function Index() {
   };
 
   return (
-    <ScrollView contentContainerStyle={styles.container}>
+    <ScrollView
+      contentContainerStyle={styles.container}
+      keyboardShouldPersistTaps="handled"
+    >
       <Text style={styles.logo}>VOICE JOURNAL</Text>
 
       <View style={styles.headingContainer}>
@@ -205,7 +215,9 @@ export default function Index() {
             <ActivityIndicator color="#FFFFFF" />
           ) : (
             <Text style={styles.recordButtonText}>
-              {recorderState.isRecording ? "Stop Recording" : "Start Recording"}
+              {recorderState.isRecording
+                ? "Stop Recording"
+                : "Start Recording"}
             </Text>
           )}
         </Pressable>
@@ -214,23 +226,45 @@ export default function Index() {
       <View style={styles.libraryContainer}>
         <View style={styles.libraryHeading}>
           <Text style={styles.sectionTitle}>My Recordings</Text>
-          <Text style={styles.recordingCount}>{recordings.length}</Text>
+          <Text style={styles.recordingCount}>
+            {recordings.length}
+          </Text>
         </View>
+
+        <TextInput
+          style={styles.searchInput}
+          placeholder="Search your recordings..."
+          placeholderTextColor="#77778A"
+          value={searchQuery}
+          onChangeText={setSearchQuery}
+          autoCapitalize="none"
+          clearButtonMode="while-editing"
+        />
 
         {isLoading ? (
           <ActivityIndicator color="#A78BFA" />
-        ) : recordings.length > 0 ? (
-          recordings.map((recording) => (
+        ) : filteredRecordings.length > 0 ? (
+          filteredRecordings.map((recording) => (
             <View key={recording.id} style={styles.savedCard}>
               <View style={styles.savedIcon}>
                 <Text style={styles.savedIconText}>♫</Text>
               </View>
 
               <View style={styles.savedDetails}>
-                <Text style={styles.savedTitle}>{recording.name}</Text>
+                <Text style={styles.savedTitle}>
+                  {recording.name}
+                </Text>
+
                 <Text style={styles.savedSubtitle}>
                   {formatTime(recording.durationMillis)} ·{" "}
-                  {new Date(recording.createdAt).toLocaleDateString()}
+                  {new Date(recording.createdAt).toLocaleDateString()} ·{" "}
+                  {new Date(recording.createdAt).toLocaleTimeString(
+                    [],
+                    {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    }
+                  )}
                 </Text>
               </View>
             </View>
@@ -238,9 +272,17 @@ export default function Index() {
         ) : (
           <View style={styles.emptyCard}>
             <Text style={styles.emptyIcon}>♫</Text>
-            <Text style={styles.emptyTitle}>No recordings yet</Text>
+
+            <Text style={styles.emptyTitle}>
+              {searchQuery.trim()
+                ? "No recordings found"
+                : "No recordings yet"}
+            </Text>
+
             <Text style={styles.emptySubtitle}>
-              Your saved recordings will appear here.
+              {searchQuery.trim()
+                ? "Try searching with another recording name."
+                : "Your saved recordings will appear here."}
             </Text>
           </View>
         )}
@@ -370,6 +412,16 @@ const styles = StyleSheet.create({
     color: "#A78BFA",
     fontSize: 14,
     fontWeight: "700",
+  },
+  searchInput: {
+    backgroundColor: "#1D1D2C",
+    borderWidth: 1,
+    borderColor: "#343448",
+    borderRadius: 14,
+    padding: 15,
+    color: "#FFFFFF",
+    fontSize: 14,
+    marginBottom: 18,
   },
   emptyCard: {
     backgroundColor: "#1D1D2C",
